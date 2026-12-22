@@ -636,7 +636,7 @@ function updateButtons() {
 
 // PLAY SONG
 
-async function playSong(index) {
+function playSong(index) {
 
     // Validate song index
     if (
@@ -650,76 +650,25 @@ async function playSong(index) {
 
     const song = songs[index];
 
-    if (!song) return;
-
-    // Revoke previous local audio URL
-    if (currentURL) {
-        URL.revokeObjectURL(currentURL);
-        currentURL = null;
-    }
-
-    // LOCAL SONG
-    if (song.file instanceof Blob) {
-
-        currentURL = URL.createObjectURL(song.file);
-        audio.src = currentURL;
-
-    }
-
-    // CLOUD SONG
-    else if (song.server_id) {
-
-        try {
-
-            let audioUrl = song.audio_url;
-
-            // Fetch fresh cloud URL if missing
-            if (!audioUrl) {
-
-                const response = await fetch(API_URL);
-
-                if (!response.ok) {
-                    throw new Error("Cloud API request failed");
-                }
-
-                const data = await response.json();
-
-                const cloudSongs = Array.isArray(data)
-                    ? data
-                    : (data.results || []);
-
-                const cloudSong = cloudSongs.find(
-                    item => String(item.id) === String(song.server_id)
-                );
-
-                if (!cloudSong || !cloudSong.audio_file) {
-                    throw new Error("Cloud audio URL not found");
-                }
-
-                audioUrl = cloudSong.audio_file;
-                song.audio_url = audioUrl;
-
-            }
-
-            audio.src = audioUrl;
-
-        } catch (error) {
-
-            console.error("Cloud playback failed:", error);
-            return;
-
-        }
-
-    }
-
-    else {
+    // Check whether song and audio file exist
+    if (!song || !song.file) {
 
         console.error("Song audio file not found:", song);
+
         return;
+    }
+
+    if (currentURL) {
+
+        URL.revokeObjectURL(currentURL);
+        currentURL = null;
 
     }
 
-    // Progress bar
+    currentURL = URL.createObjectURL(song.file);
+
+    audio.src = currentURL;
+
     if (progressbar) {
 
         progressbar.value = 0;
@@ -731,19 +680,19 @@ async function playSong(index) {
 
     currentIndex = index;
 
-    // Play audio
     audio.play().then(() => {
 
         updateButtons();
 
     }).catch(console.error);
 
-    // Artwork
     if (song.pic) {
 
         if (playerimg) {
+
             playerimg.style.display = "block";
             playerimg.src = song.pic;
+
         }
 
         if (playerimgplaceholder) {
@@ -762,7 +711,6 @@ async function playSong(index) {
 
     }
 
-    // Player information
     const titleElem = document.getElementById("player-name");
     const albumElem = document.getElementById("player-album");
 
@@ -781,7 +729,6 @@ async function playSong(index) {
     updateButtons();
 
 }
-
 // PLAY / PAUSE
 
 function togglePlay() {
@@ -1016,101 +963,23 @@ if (input) {
 // LOAD SONGS FROM INDEXEDDB
 
 
-async function loadSongs() {
+function loadSongs() {
 
     if (!db) return;
 
-    try {
+    const transaction = db.transaction("songs", "readonly");
+    const store = transaction.objectStore("songs");
+    const req = store.getAll();
 
-        // Remember currently playing song
+    req.onsuccess = () => {
+
         const playingSongId =
             currentIndex >= 0
                 ? songs[currentIndex]?.id
                 : null;
 
-        // 1. Load local IndexedDB songs
-        const transaction = db.transaction("songs", "readonly");
-        const store = transaction.objectStore("songs");
-        const req = store.getAll();
+        songs = req.result;
 
-        const localSongs = await new Promise((resolve, reject) => {
-
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => reject(req.error);
-
-        });
-
-        songs = localSongs;
-
-        console.log("Mobile local songs:", songs.length);
-
-        // 2. Fetch all cloud songs
-        let url = API_URL;
-        const cloudSongs = [];
-
-        while (url) {
-
-            const response = await fetch(url);
-
-            if (!response.ok) {
-                throw new Error("Cloud fetch failed: " + response.status);
-            }
-
-            const data = await response.json();
-
-            const pageSongs = Array.isArray(data)
-                ? data
-                : (data.results || []);
-
-            cloudSongs.push(...pageSongs);
-
-            url = Array.isArray(data) ? null : data.next;
-
-        }
-
-        console.log("Mobile cloud songs:", cloudSongs.length);
-
-        // 3. Merge cloud songs
-        for (const cloud of cloudSongs) {
-
-            const local = songs.find(song =>
-                song.server_id &&
-                String(song.server_id) === String(cloud.id)
-            );
-
-            if (local) {
-
-                // Preserve local MP3 and artwork
-                local.uploaded = true;
-                local.audio_url = cloud.audio_file || local.audio_url;
-                local.pic = local.pic || cloud.cover_image || "";
-
-            } else {
-
-                // Add cloud-only song
-                songs.push({
-
-                    id: "cloud-" + cloud.id,
-                    server_id: cloud.id,
-
-                    title: cloud.title || "",
-                    artist: cloud.artist || "",
-                    album: cloud.album || "",
-                    composer: cloud.composer || "",
-
-                    pic: cloud.cover_image || "",
-                    audio_url: cloud.audio_file || "",
-
-                    file: null,
-                    uploaded: true
-
-                });
-
-            }
-
-        }
-
-        // 4. Restore currently playing song index
         if (playingSongId !== null) {
 
             currentIndex = songs.findIndex(
@@ -1119,21 +988,14 @@ async function loadSongs() {
 
         }
 
-        // 5. Refresh existing mobile UI
-        console.log("Total mobile songs after sync:", songs.length);
-
         rendercomposer();
         applyComposerFilter();
+
         updateButtons();
 
-    } catch (error) {
-
-        console.error("Mobile song loading failed:", error);
-
-    }
+    };
 
 }
-
 audio.addEventListener("play", updateButtons);
 audio.addEventListener("pause", updateButtons);
 
